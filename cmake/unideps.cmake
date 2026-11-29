@@ -320,6 +320,23 @@ macro(_unideps_setup_build)
         message(FATAL_ERROR "UniDeps: generated targets file not found at ${_UNIDEPS_TARGET_FILE}")
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_UNIDEPS_MANIFEST}")
+    # The patches the manifest names, too: a dependency is rebuilt from a changed patch only on a
+    # configure, and without this an edited patch left the old build in place with nothing to say
+    # so. One line per "patches = [ ... ]" entry in the manifest, which is as much TOML as this
+    # needs to read.
+    file(STRINGS "${_UNIDEPS_MANIFEST}" _unideps_manifest_lines REGEX "^[ \t]*patches[ \t]*=")
+    foreach(_unideps_line IN LISTS _unideps_manifest_lines)
+        string(REGEX MATCHALL "\"([^\"]+)\"" _unideps_quoted "${_unideps_line}")
+        foreach(_unideps_patch IN LISTS _unideps_quoted)
+            string(REPLACE "\"" "" _unideps_patch "${_unideps_patch}")
+            if(NOT IS_ABSOLUTE "${_unideps_patch}")
+                set(_unideps_patch "${CMAKE_CURRENT_SOURCE_DIR}/${_unideps_patch}")
+            endif()
+            if(EXISTS "${_unideps_patch}")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_unideps_patch}")
+            endif()
+        endforeach()
+    endforeach()
 endmacro()
 
 # unideps_setup([MANIFEST <path>] [BASE_DIR <dir>] [PRESET <name>] [TARGET_FILE <path>])
