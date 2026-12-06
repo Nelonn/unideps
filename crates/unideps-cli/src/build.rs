@@ -1,6 +1,6 @@
 use crate::project::{Project, check_files, connect_graph};
 use crate::source::Sources;
-use crate::util::{expand_dep_refs, expand_vars, parse_bool, parse_define, resolve_msvc_runtime, toolchain_fingerprint, warn};
+use crate::util::{expand_dep_refs, expand_vars, parse_bool, parse_define, resolve_msvc_runtime, toolchain_fingerprint, uses_vars, warn};
 use anyhow::{Context, Result};
 use clap::Args;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -601,15 +601,21 @@ fn build_nested(
     let mut graph = project.build_graph()?;
     // `enabled_if` refers to the options of the package itself, i.e. its own `option()`
     // defaults overridden by what it is configured with, not to the options of this project.
+    // `${NAME}` in its `cmake_options` likewise names a variable of the package's own CMake,
+    // which it may only set before unideps_setup() -- so it needs the same probe.
+    let needs_probe = graph.graph.node_weights().any(|n| n.enabled_if.is_some() || n.cmake_options.values().any(|v| uses_vars(v)))
+        || project.manifest.strategy.iter().any(|r| r.cmake_options.values().any(|v| uses_vars(v)));
     let mut options = BTreeMap::new();
-    if graph.graph.node_weights().any(|n| n.enabled_if.is_some()) {
+    if needs_probe {
         options = probe_options(ctx, node, dep_nodes, src_dir)?;
     }
     options.extend(node.config.cmake_options.iter().map(|(k, v)| (k.clone(), v.clone())));
     options.extend(node.cmake_options.iter().map(|(k, v)| (k.clone(), v.clone())));
     connect_graph(&mut graph, &ctx.target, &options)?;
 
-    let nested_ctx = ctx.with_project(&project, &node.name, dependents);
+    let mut nested_ctx = ctx.with_project(&project, &node.name, dependents);
+    // The package's own values win over those of the project around it.
+    nested_ctx.vars.extend(options);
     preflight(&nested_ctx, &graph).with_context(|| format!("In the nested unideps.toml of '{}'", node.name))?;
     stack.push((node.name.clone(), source_id.to_string()));
     let built = build_project(&nested_ctx, &mut graph, stack);

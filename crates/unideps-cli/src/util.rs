@@ -89,6 +89,21 @@ pub fn expand_vars(value: &str, vars: &BTreeMap<String, String>) -> Result<Strin
     Ok(out)
 }
 
+/// Whether `value` refers to a `${NAME}` variable of the consuming CMake project, i.e. one
+/// `expand_vars` resolves from its variables (not `$ENV{...}`, not `${dependency.prefix}`).
+pub fn uses_vars(value: &str) -> bool {
+    let mut rest = value;
+    while let Some(pos) = rest.find("${") {
+        let body = &rest[pos + 2..];
+        let Some((name, after)) = body.split_once('}') else { return true };
+        if dep_ref(name).is_none() {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 /// `${dependency.prefix}`: the dependency part of the name.
 fn dep_ref(name: &str) -> Option<&str> {
     let (dep, field) = name.rsplit_once('.')?;
@@ -232,6 +247,15 @@ mod tests {
         assert_eq!(expand_vars("-I${SKIA_DIR}/include;${SKIA_DIR}", &vars).unwrap(), "-IC:/skia/include;C:/skia");
         assert_eq!(expand_vars("plain $ and $x and 5$", &vars).unwrap(), "plain $ and $x and 5$");
         assert_eq!(expand_vars("", &vars).unwrap(), "");
+    }
+
+    #[test]
+    fn project_variable_references_are_detected() {
+        assert!(uses_vars("${REWIDGET_DEP_REGFX_VULKAN}"));
+        assert!(uses_vars("${vulkan.prefix}/include;${A}"));
+        assert!(!uses_vars("${vulkan.prefix}/include"));
+        assert!(!uses_vars("$ENV{HOME} and $x"));
+        assert!(!uses_vars("ON"));
     }
 
     #[test]
