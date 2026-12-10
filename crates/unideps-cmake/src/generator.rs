@@ -193,7 +193,13 @@ endif()
                     node.auto_import || node.header_only || !node.include_dirs.is_empty() || !node.libraries.is_empty();
 
                 if should_auto_import {
+                    // The dependencies are linked below only into a target this file created:
+                    // one that already exists may be imported in another directory (a parent
+                    // project's, or an earlier include of the same targets), and CMake refuses
+                    // target_link_libraries() on an imported target it does not own.
+                    writeln!(&mut out, "set(_unideps_{name}_created FALSE)").unwrap();
                     writeln!(&mut out, "if(NOT TARGET {target_name} AND NOT TARGET {name})").unwrap();
+                    writeln!(&mut out, "    set(_unideps_{name}_created TRUE)").unwrap();
 
                     let mut inc_paths = Vec::new();
                     for inc in &node.include_dirs {
@@ -288,7 +294,7 @@ endif()
                     writeln!(&mut out, "endif()").unwrap();
 
                     if !node.dependencies.is_empty() {
-                        writeln!(&mut out, "if(TARGET {target_name})").unwrap();
+                        writeln!(&mut out, "if(_unideps_{name}_created)").unwrap();
                         for dep in &node.dependencies {
                             let dep_node = nodes.iter().find(|n| n.name == *dep);
                             let dep_import = dep_node.and_then(|n| n.import_name.as_deref());
